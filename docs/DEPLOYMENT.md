@@ -101,16 +101,37 @@ Supabase is moved to a custom domain, add it to `connect-src`.
 
 Supabase takes daily backups on paid plans (7 days on Pro); enable
 **Point-in-Time Recovery** for anything beyond a hobby deployment. On the free
-plan there are **no automatic backups** — schedule a dump instead:
+plan there are **no automatic backups**, so `.github/workflows/backup.yml`
+takes one every day: roles, schema and data, encrypted with GnuPG to
+`.github/backup-public-key.asc` and kept as an Actions artifact for 90 days.
+It needs the `SUPABASE_ACCESS_TOKEN` repository secret; setup steps are at the
+top of the workflow.
+
+The repository is public and so are its artifacts, which is why they are
+encrypted. The matching **private key is not in this repository**. It is held
+by the owner, and without it the backups cannot be read, so keep a copy in a
+password manager.
+
+**Restore** (into a scratch project first, to check it):
 
 ```bash
-supabase db dump --data-only -f backup-$(date +%F).sql   # data
-supabase db dump -f schema-$(date +%F).sql               # schema
+gh run download <run-id> -R blackalex610/glossa        # or download from the Actions tab
+export GNUPGHOME="$(mktemp -d)"
+gpg --import glossa-backup-PRIVATE-key.asc             # the owner's private key
+gpg --decrypt glossa-db-*.tar.gz.gpg | tar -xzf -      # -> roles.sql schema.sql data.sql
+psql --single-transaction --variable ON_ERROR_STOP=1 \
+  --file roles.sql --file schema.sql \
+  --command 'SET session_replication_role = replica' \
+  --file data.sql --dbname "$TARGET_DB_URL"
 ```
 
-Store dumps off-platform (encrypted). Test a restore into a scratch project at
-least once. Users can also export their own dictionary (JSON/CSV/TXT) and
-re-import it; the import de-duplicates, so a re-import is safe.
+Two things can stop backups without anyone noticing. GitHub disables scheduled
+workflows in a public repository after 60 days with no commits, and emails a
+warning first. Re-enable it from the Actions tab. And a free-plan Supabase
+project pauses after a week without traffic, after which the dump fails.
+
+Users can also export their own dictionary (JSON/CSV/TXT) and re-import it;
+the import de-duplicates, so a re-import is safe.
 
 ## Observability
 
